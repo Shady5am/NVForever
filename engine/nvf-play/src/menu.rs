@@ -637,7 +637,9 @@ fn close_menu(
         let mut script = script.map(|s| s.into_inner());
         // A companion whose outfit was taken or who was given armour puts on the best he
         // carries (#6092).
-        if let (Mode::Container(c), true, Some(rt), Some(mut sim)) = (m.mode, m.moved_items, script.as_mut().and_then(|s| s.rt.as_mut()), sim) {
+        // Not when the player dressed her by hand: the review would undo that choice
+        // [design: owner request 2026-12-15].
+        if let (Mode::Container(c), true, Some(rt), Some(mut sim)) = (m.mode, m.moved_items && !m.dressed_by_hand, script.as_mut().and_then(|s| s.rt.as_mut()), sim) {
             crate::script::with_world(rt, &mut sim, |rt| fnv_game::functions::review_after_trade(&mut rt.game, c));
         }
         crate::script::engine_menu_closed(script, m.mode);
@@ -704,6 +706,8 @@ fn menu_keys(
         Mode::Barter(_) if (!wasd && keys.just_pressed(KeyA)) || (wasd && keys.just_pressed(Space)) => send(Command::Accept),
         // The player's tweak: Shift with Take All stores everything instead [design: docs/design/tweaks.md].
         Mode::Container(_) if keys.just_pressed(KeyR) => send(if shift && m.store_all { Command::StoreAll } else { Command::TakeAll }),
+        // F: dress a companion from her column [design: owner request 2026-12-15].
+        Mode::Container(_) if keys.just_pressed(KeyF) => send(Command::EquipOther),
         _ => {}
     }
 }
@@ -1334,6 +1338,16 @@ fn apply_input(
                     }
                 }
             }
+            // Only a living teammate is dressed from her column, and not while picking a
+            // pocket [design: owner request 2026-12-15].
+            if let (Command::EquipOther, Mode::Container(c)) = (cmd, m.mode) {
+                let companion = m.steal.is_none() && script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_teammate(c) && !rt.game.is_dead(c));
+                if !companion {
+                    m.status = Some("Only a companion can be dressed here".into());
+                    sounds.write(crate::ui_sounds::UiSound { menu: crate::ui_sounds::UiMenu::of(m.mode), event: crate::ui_sounds::UiEvent::Refused });
+                    continue;
+                }
+            }
             // The player's tweak: no healing aid in a fight [design: docs/design/tweaks.md].
             if matches!(cmd, Command::One) && m.mode == Mode::Inventory {
                 let item = m.selected_row(m.focus).filter(|r| !r.equipped && r.folder.is_none()).map(|r| r.item);
@@ -1418,6 +1432,29 @@ fn apply_input(
             }
             if let Some(item) = a.used {
                 used.write(ItemUsed { item: item.0, limb: None });
+            }
+            // A companion dressed from her column: what came off runs OnUnequip before what
+            // went on runs OnEquip, as the other equip paths order them (#1616); then her
+            // effects follow her armour [design].
+            if !a.dressed.is_empty() {
+                if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
+                    crate::script::with_world(rt, &mut sim, |rt| {
+                        use fnv_game::game::event;
+                        let g = &mut rt.game;
+                        for d in &a.dressed {
+                            let her = Some(fnv_script::vm::Value::Ref(d.actor.0));
+                            for &off in &d.off {
+                                g.item_event(d.actor, off, event::ON_UNEQUIP, her.clone());
+                            }
+                            if d.on {
+                                g.equip_events(d.actor, d.item, false);
+                            } else {
+                                g.item_event(d.actor, d.item, event::ON_UNEQUIP, her.clone());
+                            }
+                            g.sync_actor_effects(d.actor);
+                        }
+                    });
+                }
             }
             // Power armour without the training: the game's message, once the Pip-Boy is
             // closed (`fnv_game::functions::refuse_power_armor`).

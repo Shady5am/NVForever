@@ -1120,7 +1120,9 @@ pub fn menu_buttons(at: MenuAt) -> &'static [(GamepadButton, KeyCode)] {
         // container's (the arrow keys), the hints under the lists (`CM_Items_TitleButton`
         // LT, `CM_Container_TitleButton` RT); the D-pad's left and right change the picked
         // list's category (`[` and `]`) [observed: the original, issue #1827].
-        crate::script::MENU_CONTAINER => &[(West, KeyR), (LeftTrigger2, ArrowLeft), (RightTrigger2, ArrowRight), (DPadLeft, BracketLeft), (DPadRight, BracketRight)],
+        // Y dresses a companion from her column (F, `crate::menu::model::Command::EquipOther`)
+        // [design: owner request 2026-12-15; the original's file has no Y here].
+        crate::script::MENU_CONTAINER => &[(West, KeyR), (North, KeyF), (LeftTrigger2, ArrowLeft), (RightTrigger2, ArrowRight), (DPadLeft, BracketLeft), (DPadRight, BracketRight)],
         // barter_menu.xml: Accept X (B exits, as Esc). LT, RT and the D-pad as the container
         // menu's [documented: `BM_Items_TitleButton` LT and `BM_Container_TitleButton` RT;
         // the D-pad: hypothesis, as the container menu, #1827].
@@ -1625,6 +1627,8 @@ mod tests {
         assert!(menu_buttons(at(menus::INVENTORY, 0)).starts_with(&[(North, KeyCode::KeyR), (LeftTrigger, KeyCode::KeyX)]));
         assert!(menu_buttons(at(menus::INVENTORY, 0)).iter().all(|(b, _)| *b != West));
         assert!(menu_buttons(at(crate::script::MENU_CONTAINER, 0)).contains(&(West, KeyCode::KeyR)));
+        // Y dresses a companion from her column (F, `Command::EquipOther`).
+        assert!(menu_buttons(at(crate::script::MENU_CONTAINER, 0)).contains(&(North, KeyCode::KeyF)));
         assert!(menu_buttons(at(menus::BARTER, 0)).contains(&(West, KeyCode::KeyA)));
         assert!(menu_buttons(at(menus::STATS, 4)).contains(&(West, KeyCode::KeyR)));
         // The triggers step the Pip-Boy's pages, round from DATA to STATS.

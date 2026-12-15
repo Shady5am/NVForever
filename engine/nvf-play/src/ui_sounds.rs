@@ -444,6 +444,11 @@ pub fn menu_event(cmd: Command, before: &MenuBefore, after: &MenuModel, a: &Appl
         Command::One | Command::OneSingle | Command::Stack => act(after, before, a),
         // Ok on "How many?": what asked is done now (a drop sounds when it lands).
         Command::AmountOk if !matches!(after.mode, Mode::Inventory) => act(after, before, a),
+        // A companion dressed from her column sounds as the player's own equipping does.
+        Command::EquipOther => Some(match a.dressed.last() {
+            Some(d) => UiEvent::Equipped { item: d.item, on: d.on },
+            None => UiEvent::Refused,
+        }),
         Command::TakeAll if matches!(after.mode, Mode::Container(_)) => Some(if a.changed { UiEvent::TakeAll } else { UiEvent::Refused }),
         Command::Accept if matches!(after.mode, Mode::Barter(_)) => Some(if a.changed { UiEvent::Traded { caps: before.paid.unwrap_or(0) } } else { UiEvent::Refused }),
         _ => None,
