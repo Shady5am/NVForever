@@ -85,6 +85,7 @@ const PLAIN_BOOK: u32 = 0x183; // BOOK "Paradise Lost", teaches nothing
 const CARD: u32 = 0x184; // CCRD "Ace of Hearts" (no DATA here)
 const VEST: u32 = 0x185; // ARMO "Leather Vest", upper body
 const KEY_VALUED: u32 = 0x186; // KEYM "Valued Key", non-quest, value 50
+const COMPANION: u32 = 0x187; // NPC_ "Companion" carrying VEST, PISTOL, CAPS 3
 const CELL: u32 = 0x200;
 const BOX_REF: u32 = 0x300;
 const CAN_REF: u32 = 0x301;
@@ -137,6 +138,12 @@ fn plugin_bytes() -> Vec<u8> {
         0x7,
         &[sub(b"EDID", z("Player")), cnto(CAPS, 5), cnto(PISTOL, 1), cnto(AID, 2), cnto(BULLETS, 10), sub(b"DATA", npc_data)],
     );
+    let companion = record(
+        b"NPC_",
+        0,
+        COMPANION,
+        &[sub(b"EDID", z("TestCompanion")), sub(b"FULL", z("Companion")), cnto(VEST, 1), cnto(PISTOL, 1), cnto(CAPS, 3), sub(b"DATA", cat(&[&100i32.to_le_bytes(), &[5u8, 5, 5, 5, 5, 5, 5]]))],
+    );
     let gmst = cat(&[
         &record(b"GMST", 0, 0x160, &[sub(b"EDID", z("fAVDCarryWeightsBase")), sub(b"DATA", 150f32.to_le_bytes().to_vec())]),
         &record(b"GMST", 0, 0x162, &[sub(b"EDID", z("fAVDCarryWeightMult")), sub(b"DATA", 10f32.to_le_bytes().to_vec())]),
@@ -176,7 +183,7 @@ fn plugin_bytes() -> Vec<u8> {
         &top(b"BOOK", &books),
         &top(b"CCRD", &card),
         &top(b"ARMO", &vest),
-        &top(b"NPC_", &npc),
+        &top(b"NPC_", &cat(&[&npc, &companion])),
         &cells,
     ])
 }
@@ -1995,4 +2002,65 @@ fn quantity_select_short_keys_setting_defaults_off_syncs_and_round_trips_ini() {
     assert!(!reloaded_off.world().resource::<QuantitySelectShortKeys>().0, "off restored from NVForever.ini");
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The companion, placed and wearing nothing: what the tests of her column start from.
+fn companion(w: &mut World<'_>) -> FormId {
+    let c = w.place(FormId(COMPANION), None, [0.0; 3], [0.0; 3], 1).unwrap();
+    for item in [VEST, PISTOL] {
+        let _ = w.unequip(c, FormId(item));
+    }
+    c
+}
+
+fn wears(w: &World<'_>, actor: FormId, item: u32) -> bool {
+    w.peek(actor).and_then(|s| s.inventory.as_ref()).is_some_and(|i| i.is_equipped(FormId(item)))
+}
+
+#[test]
+fn a_companion_is_dressed_from_her_column() {
+    let f = fixture();
+    let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
+    let c = companion(&mut w);
+    let mut m = MenuModel::open_container(&mut w, c).unwrap();
+    select(&mut m, Side::Container, "Leather Vest");
+    let a = m.apply(&mut w, Command::EquipOther);
+    assert_eq!(m.status.as_deref(), Some("Companion equips Leather Vest"));
+    assert!(m.selected_row(Side::Container).unwrap().equipped);
+    assert!(wears(&w, c, VEST));
+    assert_eq!(a.dressed, vec![Dressed { actor: c, item: FormId(VEST), on: true, off: vec![] }]);
+    assert!(m.dressed_by_hand);
+    let a = m.apply(&mut w, Command::EquipOther);
+    assert_eq!(m.status.as_deref(), Some("Companion takes off Leather Vest"));
+    assert!(!m.selected_row(Side::Container).unwrap().equipped);
+    assert!(!wears(&w, c, VEST));
+    assert_eq!(a.dressed, vec![Dressed { actor: c, item: FormId(VEST), on: false, off: vec![] }]);
+    // Her weapon too.
+    select(&mut m, Side::Container, "Pistol");
+    m.apply(&mut w, Command::EquipOther);
+    assert_eq!(m.status.as_deref(), Some("Companion equips Pistol"));
+    assert!(wears(&w, c, PISTOL));
+}
+
+#[test]
+fn equip_other_says_why_not() {
+    let f = fixture();
+    let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
+    let c = companion(&mut w);
+    let mut m = MenuModel::open_container(&mut w, c).unwrap();
+    // Not something to wear or hold: refused, nothing changes.
+    select(&mut m, Side::Container, "Bottle Cap");
+    let a = m.apply(&mut w, Command::EquipOther);
+    assert_eq!(m.status.as_deref(), Some("Companion can't wear or hold Bottle Cap"));
+    assert!(a.dressed.is_empty() && !a.changed);
+    // The player's own column is not hers.
+    select(&mut m, Side::Player, "Pistol");
+    m.apply(&mut w, Command::EquipOther);
+    assert_eq!(m.status.as_deref(), Some("Select one of her items"));
+    assert!(!wears(&w, FormId::PLAYER_REF, PISTOL));
+    assert!(!m.dressed_by_hand);
+    // Nobody to dress in the inventory menu.
+    let mut inv = MenuModel::open_inventory(&mut w).unwrap();
+    inv.apply(&mut w, Command::EquipOther);
+    assert_eq!(inv.status.as_deref(), Some("No companion here"));
 }

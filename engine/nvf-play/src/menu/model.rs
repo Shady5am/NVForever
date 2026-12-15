@@ -722,6 +722,11 @@ pub enum Command {
     /// Container menu: put everything listed on the player's side in the container, but
     /// what is worn or a quest's (the Store All tweak [design: docs/design/tweaks.md]).
     StoreAll,
+    /// Container menu on a companion: equip the selected item of her column on her, or
+    /// take it off if she wears it [design: owner request 2026-12-15, "select weapons
+    /// and armour for her to equip, as if it were my own inventory"; the original's
+    /// companion screen has no such command].
+    EquipOther,
     /// Barter: make the trade.
     Accept,
     /// Inventory: drop one unit of the selected stack into the world.
@@ -954,6 +959,10 @@ pub struct MenuModel {
     /// closing a container menu on a living actor then has him review his equipment
     /// (`fnv_game::functions::review_after_trade`, #6092).
     pub moved_items: bool,
+    /// The player dressed the companion by hand ([`Command::EquipOther`]) since the menu
+    /// opened: closing it does not have her review her equipment, which would undo the
+    /// choice [design].
+    pub dressed_by_hand: bool,
     /// The player's menu tweaks, set by `crate::tweaks`: Take All leaves the menu open;
     /// equipped items are left out of the player's side in barter and containers;
     /// category titles in title case.
@@ -1086,6 +1095,20 @@ pub struct Applied {
     /// World references the player bought from the merchant ([`buy_owned_loose`]): gone
     /// from the world as [`Applied::picked`], but paid for, never theft (#5913).
     pub bought: Vec<FormId>,
+    /// What [`Command::EquipOther`] put on or took off the companion: the runtime runs
+    /// her OnEquip / OnUnequip and refreshes her effects (`crate::menu`).
+    pub dressed: Vec<Dressed>,
+}
+
+/// One change [`Command::EquipOther`] made to what an actor wears or holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dressed {
+    pub actor: FormId,
+    pub item: FormId,
+    /// Put on (true) or taken off.
+    pub on: bool,
+    /// What came off to make room for it.
+    pub off: Vec<FormId>,
 }
 
 /// Take a corpse's dropped weapon from its loot menu: the player picks the reference up,
@@ -1391,6 +1414,7 @@ impl MenuModel {
             sort: SortBy::Name,
             companion_carry: None,
             moved_items: false,
+            dressed_by_hand: false,
             take_all_stays: false,
             take_all_confirm: None,
             confirming_take_all: false,
@@ -2510,6 +2534,9 @@ impl MenuModel {
                 Ok(format!("{verb} {} x{want}", name(&r)))
             }
             (Mode::Barter(_), Command::Accept) => self.accept(world, out),
+            (Mode::Container(_), Command::EquipOther) if self.focus != Side::Container => Ok("Select one of her items".into()),
+            (Mode::Container(c), Command::EquipOther) => self.dress(world, c, sel, out),
+            (_, Command::EquipOther) => Ok("No companion here".into()),
             (Mode::Inventory, Command::One) => {
                 let Some(r) = sel else { return Ok("Nothing selected".into()) };
                 match r.folder {
@@ -2591,6 +2618,47 @@ impl MenuModel {
             (Mode::Inventory, Command::OneSingle | Command::Stack | Command::TakeAll | Command::StoreAll) => Ok("No container open".into()),
             _ => Ok(String::new()),
         }
+    }
+
+    /// [`Command::EquipOther`] on `actor`'s selected row `sel`: on if she does not wear
+    /// it, off if she does, as the player's own inventory equips (`World::equip_at`,
+    /// `World::unequip`). Only weapons and armour; a folder, a live explosive or a world
+    /// reference (a corpse's dropped weapon) is not hers to put on.
+    fn dress(&mut self, world: &mut World<'_>, actor: FormId, sel: Option<Row>, out: &mut Applied) -> Result<String, SimError> {
+        let forms = world.forms;
+        let who = self.title.clone();
+        let Some(r) = sel else { return Ok("Nothing selected".into()) };
+        if r.folder.is_some() || r.live || r.reference.is_some() {
+            return Ok("Can't equip that".into());
+        }
+        if !matches!(r.kind, Some(ItemKind::Weapon | ItemKind::Armor)) {
+            return Ok(format!("{who} can't wear or hold {}", r.name));
+        }
+        if r.equipped {
+            match world.unequip(actor, r.item) {
+                Err(SimError::EquipLocked { .. }) => return Ok(format!("{} can't be unequipped", r.name)),
+                other => other?,
+            };
+            out.changed = true;
+            out.dressed.push(Dressed { actor, item: r.item, on: false, off: Vec::new() });
+            self.dressed_by_hand = true;
+            return Ok(format!("{who} takes off {}", r.name));
+        }
+        let e = match world.equip_at(actor, r.item, r.pick()) {
+            Err(SimError::EquipLocked { item, .. }) if item == r.item => return Ok(format!("{} can't be equipped", r.name)),
+            Err(SimError::EquipLocked { item, .. }) => return Ok(format!("{} can't be equipped while {} is worn", r.name, display_name(forms, item))),
+            Err(SimError::NoPowerArmorTraining(_)) => return Ok(format!("{who} can't wear {} without Power Armor Training", r.name)),
+            Err(SimError::NotEquippable(_)) => return Ok(format!("{who} can't wear or hold {}", r.name)),
+            other => other?,
+        };
+        out.changed = true;
+        self.dressed_by_hand = true;
+        let off: Vec<String> = e.unequipped.iter().map(|&i| display_name(forms, i)).collect();
+        out.dressed.push(Dressed { actor, item: r.item, on: true, off: e.unequipped });
+        Ok(match off.is_empty() {
+            true => format!("{who} equips {}", r.name),
+            false => format!("{who} equips {} (took off {})", r.name, off.join(", ")),
+        })
     }
 
     /// Barter: move what was put up and the caps it comes to, if the player can pay; a
