@@ -72,6 +72,9 @@ pub struct PreparedSkeleton {
     /// Named BSBound BBX half-width in skeleton units [documented:
     /// schemas/nif/scene.json; observed: issue #2535 record/file facts].
     pub bbx_half_width: Option<f32>,
+    /// The skeleton's spring bone settings (`NVF:SpringBones` JSON), read by nvforever
+    /// `spring_bones.rs` [design: Mia-NV mia-physics].
+    pub spring_bones: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1146,6 +1149,16 @@ fn skeleton_bbx(dec: &Decoded, nodes: &[usize]) -> Option<f32> {
     })
 }
 
+/// The text of a named NiStringExtraData attached to skeleton nodes (the name matched
+/// without case), as `NVF:SpringBones` [design: Mia-NV mia-physics].
+fn skeleton_string_extra(dec: &Decoded, nodes: &[usize], name: &str) -> Option<String> {
+    nodes.iter().filter_map(|&b| dec.blocks.get(b)?.as_ref().ok()).flat_map(|n| n.refs("extra_data").unwrap_or_default()).find_map(|&e| {
+        let i = usize::try_from(e).ok()?;
+        let x = dec.get(e).filter(|x| dec.is_a(i, "NiStringExtraData") && x.text("name").is_some_and(|n| n.eq_ignore_ascii_case(name)))?;
+        x.text("string_data").map(str::to_string)
+    })
+}
+
 fn prepare_skeleton(nif: Nif) -> Result<PreparedSkeleton, String> {
     let (file, _bytes, dec) = nif?;
     let objects = scene_objects(&file, &dec);
@@ -1155,7 +1168,11 @@ fn prepare_skeleton(nif: Nif) -> Result<PreparedSkeleton, String> {
         return Err("no root node".into());
     }
     let index: HashMap<usize, usize> = order.iter().enumerate().map(|(i, &b)| (b, i)).collect();
-    let mut s = PreparedSkeleton { bbx_half_width: skeleton_bbx(&dec, &order), ..Default::default() };
+    let mut s = PreparedSkeleton {
+        bbx_half_width: skeleton_bbx(&dec, &order),
+        spring_bones: skeleton_string_extra(&dec, &order, fnv_spring::EXTRA_DATA_NAME),
+        ..Default::default()
+    };
     for (i, &b) in order.iter().enumerate() {
         let o = by_block.get(&b).ok_or_else(|| format!("block {b} is not a scene object"))?;
         let parent = o.parent.and_then(|p| index.get(&p).copied());
@@ -1650,6 +1667,7 @@ mod tests {
             bind_world: vec![Affine3A::IDENTITY, head.compute_affine()],
             by_name: HashMap::from([(DEFAULT_RIGID_BONE.into(), 1)]),
             bbx_half_width: None,
+            spring_bones: None,
         }
     }
 
@@ -1831,6 +1849,25 @@ mod tests {
             assert_eq!(read("BBX", "BSBound", vec![x, 40.0, 20.0], true), None);
         }
         assert_eq!(read("BBX", "BSBound", vec![80.0], true), None);
+    }
+
+    #[test]
+    fn skeleton_reads_spring_bone_extra_data() {
+        use fnv_nif::value::Struct;
+        let read = |name: &str, ty: &str, text: &str, attached: bool| {
+            let node = Struct { fields: vec![("extra_data".into(), Value::RefList(if attached { vec![1] } else { vec![] }))] };
+            let extra = Struct { fields: vec![
+                ("name".into(), Value::Str { index: None, text: Some(name.into()) }),
+                ("string_data".into(), Value::Str { index: None, text: Some(text.into()) }),
+            ] };
+            let dec = Decoded { blocks: vec![Ok(node), Ok(extra)], lineage: vec![vec!["NiNode".into()], vec![ty.into()]] };
+            skeleton_string_extra(&dec, &[0], fnv_spring::EXTRA_DATA_NAME)
+        };
+        assert_eq!(read("NVF:SpringBones", "NiStringExtraData", "{}", true).as_deref(), Some("{}"));
+        assert_eq!(read("nvf:springbones", "NiStringExtraData", "{\"version\":1}", true).as_deref(), Some("{\"version\":1}"));
+        assert_eq!(read("NVF:SpringBones", "NiStringExtraData", "{}", false), None);
+        assert_eq!(read("Prn", "NiStringExtraData", "{}", true), None);
+        assert_eq!(read("NVF:SpringBones", "BSBound", "{}", true), None);
     }
 
     #[test]

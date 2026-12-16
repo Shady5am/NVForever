@@ -41,6 +41,7 @@ nvf-signal = { path = "../../crates/nvf-signal" }
 # coop/test_service.rs): the stand-in with the Worker's rules on a loopback port.
 nvf-signal-server = { path = "../../crates/nvf-signal-server" }
 fnv-actor.workspace = true
+fnv-spring.workspace = true
 fnv-sim.workspace = true
 fnv-combat.workspace = true
 fnv-collide.workspace = true

@@ -993,6 +993,7 @@ mod tests {
             bind_world: vec![Affine3A::IDENTITY],
             by_name: HashMap::from([("bip01 spine".into(), 0)]),
             bbx_half_width: None,
+            spring_bones: None,
         });
         world.spawn(ActorRig { reference: actor_id, base: 1, body: 1, skeleton: String::new(), skel, nodes: vec![bone], base_scale: 1.0 });
     }

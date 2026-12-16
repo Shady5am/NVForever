@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 bevy.workspace = true
 fnv-nif.workspace = true
+fnv-spring.workspace = true
 fnv-dds.workspace = true
 fnv-pbr.workspace = true
 fnv-vfs.workspace = true

@@ -31,6 +31,7 @@ fnv-ui = { path = "../crates/fnv-ui" }
 fnv-actor = { path = "../crates/fnv-actor" }
 fnv-combat = { path = "../crates/fnv-combat" }
 fnv-phys = { path = "../crates/fnv-phys" }
+fnv-spring = { path = "../crates/fnv-spring" }
 fnv-collide = { path = "../crates/fnv-collide" }
 fnv-nav = { path = "../crates/fnv-nav" }
 fnv-ai = { path = "../crates/fnv-ai" }
