@@ -8,9 +8,11 @@
 
 pub mod config;
 pub mod solver;
+pub mod wind;
 
 pub use config::{parse, Chain, Collider, Joint, Rig, Shape};
 pub use solver::{Affine, Forces, Pose, Shove, Sim};
+pub use wind::{Gusts, WIND_FORCE};
 
 /// The name of the `NiStringExtraData` holding a skeleton's spring-bone settings.
 pub const EXTRA_DATA_NAME: &str = "NVF:SpringBones";
