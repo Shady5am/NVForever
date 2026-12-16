@@ -7,8 +7,10 @@
 //! the caller hands poses in and writes the rotations out.
 
 pub mod config;
+pub mod solver;
 
 pub use config::{parse, Chain, Collider, Joint, Rig, Shape};
+pub use solver::{Affine, Forces, Pose, Shove, Sim};
 
 /// The name of the `NiStringExtraData` holding a skeleton's spring-bone settings.
 pub const EXTRA_DATA_NAME: &str = "NVF:SpringBones";
