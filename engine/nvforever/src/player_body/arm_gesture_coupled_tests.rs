@@ -171,6 +171,7 @@ fn install_cached_rig(app: &mut App) -> (Entity, Entity) {
         parents: vec![None,Some(0)], locals: vec![Transform::IDENTITY;2],
         bind_world: vec![Affine3A::IDENTITY;2], by_name: [("OwnedRoot".into(),0),("OwnedArm".into(),1)].into(),
         bbx_half_width: None,
+        spring_bones: None,
     });
     let actor = crate::limbs::ActorRig { reference: 0, base: 0, body: 0, skeleton: "Owned".into(),
         skel, nodes: vec![root,bone], base_scale: 1. };
@@ -184,6 +185,7 @@ fn install_cached_rig(app: &mut App) -> (Entity, Entity) {
         bind_world: vec![Affine3A::IDENTITY],
         by_name: [("OwnedThird".into(), 0)].into(),
         bbx_half_width: None,
+        spring_bones: None,
     });
     let mut body = PlayerBody::synthetic_script_models((third_root,third),Some((root,actor)));
     let clip = Arc::new(Clip {
