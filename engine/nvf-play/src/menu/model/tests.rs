@@ -2007,6 +2007,8 @@ fn quantity_select_short_keys_setting_defaults_off_syncs_and_round_trips_ini() {
 /// The companion, placed and wearing nothing: what the tests of her column start from.
 fn companion(w: &mut World<'_>) -> FormId {
     let c = w.place(FormId(COMPANION), None, [0.0; 3], [0.0; 3], 1).unwrap();
+    // Outfitted as a loaded actor is, then undressed.
+    w.outfit(c).unwrap();
     for item in [VEST, PISTOL] {
         let _ = w.unequip(c, FormId(item));
     }
@@ -2063,4 +2065,22 @@ fn equip_other_says_why_not() {
     let mut inv = MenuModel::open_inventory(&mut w).unwrap();
     inv.apply(&mut w, Command::EquipOther);
     assert_eq!(inv.status.as_deref(), Some("No companion here"));
+}
+
+#[test]
+fn a_companion_dressed_by_hand_keeps_her_outfit_on_later_visits() {
+    let f = fixture();
+    let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
+    let c = companion(&mut w);
+    // Without dressing by hand, a trade's review puts her best armour back on.
+    let mut probe = World::new(&f.forms, &f.refs, SimConfig::default());
+    let p = companion(&mut probe);
+    assert!(!probe.review_equipment(p).is_empty());
+    // Dressed by hand (the pistol only), no later review undoes it, and the mark is saved.
+    let mut m = MenuModel::open_container(&mut w, c).unwrap();
+    select(&mut m, Side::Container, "Pistol");
+    m.apply(&mut w, Command::EquipOther);
+    assert!(w.peek(c).unwrap().hand_dressed);
+    assert!(w.review_equipment(c).is_empty());
+    assert!(!wears(&w, c, VEST) && wears(&w, c, PISTOL));
 }

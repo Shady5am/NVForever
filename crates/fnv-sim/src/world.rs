@@ -207,6 +207,12 @@ pub struct RefState {
     /// ([`World::outfit`]): done the first time its cell is loaded.
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub outfitted: bool,
+    /// The player chose what this actor wears and holds, item by item, from its column
+    /// of the container menu ([`World::set_hand_dressed`]): reviews of its equipment
+    /// ([`World::review_equipment`]) leave it as chosen. Saved [design: owner request
+    /// 2026-12-15, a companion dressed "as if it were my own inventory"].
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub hand_dressed: bool,
     /// The scale a script set (SetScale), drawn and collided in place of the
     /// placement's (XSCL).
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -1161,6 +1167,7 @@ impl<'a> World<'a> {
             made_rot: None,
             shot: false,
             outfitted: false,
+            hand_dressed: false,
         })
     }
 
@@ -1318,7 +1325,8 @@ impl<'a> World<'a> {
         if id == FormId::PLAYER_REF {
             return Vec::new();
         }
-        let Some(s) = self.refs.get(&id).filter(|s| s.outfitted) else { return Vec::new() };
+        // An actor the player dressed by hand keeps what it was given [design].
+        let Some(s) = self.refs.get(&id).filter(|s| s.outfitted && !s.hand_dressed) else { return Vec::new() };
         let source = self.inventory_base(id, s.base);
         let Some(inv) = s.inventory.as_ref() else { return Vec::new() };
         let Some(chosen) = self.default_choice(source, inv) else { return Vec::new() };
@@ -1330,6 +1338,12 @@ impl<'a> World<'a> {
             }
         }
         out
+    }
+
+    /// Mark that the player dressed `id` by hand ([`RefState::hand_dressed`]).
+    pub fn set_hand_dressed(&mut self, id: FormId, on: bool) -> Result<(), SimError> {
+        self.get(id)?.hand_dressed = on;
+        Ok(())
     }
 
     /// The first time an actor other than the player is loaded, it puts on its outfit
@@ -1901,6 +1915,7 @@ impl<'a> World<'a> {
                     actor_values: BTreeMap::new(),
                     last_restock: None,
                     outfitted: false,
+                    hand_dressed: false,
                     scale: None,
                     equip_locks: BTreeMap::new(),
                     dropped_by: None,
@@ -2792,6 +2807,7 @@ impl<'a> World<'a> {
                 actor_values: BTreeMap::new(),
                 last_restock: None,
                 outfitted,
+                hand_dressed: false,
                 scale: None,
                 equip_locks: BTreeMap::new(),
                 dropped_by: None,

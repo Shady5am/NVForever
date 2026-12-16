@@ -2642,6 +2642,7 @@ impl MenuModel {
             out.changed = true;
             out.dressed.push(Dressed { actor, item: r.item, on: false, off: Vec::new() });
             self.dressed_by_hand = true;
+            world.set_hand_dressed(actor, true)?;
             return Ok(format!("{who} takes off {}", r.name));
         }
         let e = match world.equip_at(actor, r.item, r.pick()) {
@@ -2653,6 +2654,7 @@ impl MenuModel {
         };
         out.changed = true;
         self.dressed_by_hand = true;
+        world.set_hand_dressed(actor, true)?;
         let off: Vec<String> = e.unequipped.iter().map(|&i| display_name(forms, i)).collect();
         out.dressed.push(Dressed { actor, item: r.item, on: true, off: e.unequipped });
         Ok(match off.is_empty() {
