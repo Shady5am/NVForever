@@ -173,9 +173,18 @@ pub fn shown(ui: &Ui, t: TileId) -> bool {
     true
 }
 
-/// Whether a tile's own `target` is true.
+/// Whether a tile's own `target` is true; a `hotrect` with no `target` at all is one when
+/// it has a `clicksound` or is `draggable` [hypothesis: MCM's value box, whose Accept,
+/// Cancel and Default buttons and meter handles have a click sound and no `target` and
+/// take the mouse in the original, while the hotrects it means to let the pointer through
+/// say `target` false; observed: MCM 1.5's Scale.xml, and the owner's run of 2026-12-24,
+/// where its buttons were not clickable without this].
 pub fn targets(ui: &Ui, t: TileId) -> bool {
-    flag(ui, t, "target")
+    let tile = ui.tile(t);
+    match tile.get("target") {
+        Some(v) => v.truthy(),
+        None => tile.kind == "hotrect" && (tile.get("clicksound").is_some() || flag(ui, t, "draggable")),
+    }
 }
 
 /// The tile a script click (`ClickMenuTile`) acts on: `t` itself when its own `target` is
@@ -458,6 +467,9 @@ pub struct Input {
     pub press: bool,
     /// Shift is held: a click also pulses `shiftclicked` [documented: Shiftclicked].
     pub shift: bool,
+    /// The left mouse button is down this frame: a press on a `draggable` tile drags it
+    /// while it stays down ([`Pointer::step`]).
+    pub held: bool,
     /// Keyboard keys pressed this frame, by the name after `_PCButton_` (`"E"`).
     pub keys: Vec<String>,
     /// Controller buttons and arrow keys pressed this frame, by trait name ([`PAD_TRAITS`]).
@@ -508,6 +520,8 @@ pub struct Pointer {
     queued: Vec<Click>,
     /// Copied to each click as it is made: the engine's to set ([`Click::stamp`]).
     pub stamp: u64,
+    /// The `draggable` tile a press began a drag on, while the button stays down.
+    dragging: Option<TileId>,
 }
 
 impl Pointer {
@@ -557,7 +571,9 @@ impl Pointer {
             if let Some(t) = self.over {
                 report.clicks.push(self.click(ui, t, input.shift, By::Pointer));
             }
+            self.dragging = self.over.filter(|&t| flag(ui, t, "draggable"));
         }
+        self.drag(ui, input);
         let top = menus.iter().rev().copied().find(|&m| ui.is_live(m));
         for key in &input.keys {
             if let Some(menu) = top {
@@ -597,6 +613,22 @@ impl Pointer {
             None => self.pulsed.push((t, more)),
         }
         Click { tile: t, id: ui.tile(t).get("id").map(Value::num), by, stamp: self.stamp }
+    }
+
+    /// A drag: while the button that pressed a `draggable` tile stays down, its `dragx` and
+    /// `dragy` are the pointer's place, in the units its `x` and `y` are worked out in, each
+    /// frame; let go, they are left as they are, for the menu's script to read and reset
+    /// [documented: Draggable, "dragx"/"dragy"; hypothesis: the pointer's place, as MCM's
+    /// meter reads `dragx` less its bar's `x`, over the bar's width (its Scale.xml)].
+    fn drag(&mut self, ui: &mut Ui, input: &Input) {
+        let Some(t) = self.dragging.filter(|&t| input.held && ui.is_live(t)) else {
+            self.dragging = None;
+            return;
+        };
+        if let Some((x, y)) = input.at {
+            ui.set_trait(t, "dragx", Value::Num(x));
+            ui.set_trait(t, "dragy", Value::Num(y));
+        }
     }
 
     fn end_pulses(&mut self, ui: &mut Ui) {
@@ -1238,5 +1270,72 @@ mod tests {
         ui.unload_tile(b);
         let r = p.step(&mut ui, &[menu], &Input { at: Some((2.0, 2.0)), press: true, resolved: Some(taken), ..Input::default() }, &no_measure);
         assert!(r.clicks.is_empty());
+    }
+
+    /// MCM's value box (its `Scale.xml`, cut down): a background hotrect it turns off
+    /// with `target` false, buttons and a meter's handle that have a `clicksound` (and the
+    /// handle `draggable`) but no `target`, an arrow with `target` true, and a window
+    /// background image under all of it [observed: MCM 1.5's menus\prefabs\MCM].
+    const VALUE_BOX: &str = r#"<menu name="M">
+  <image name="WindowBG"> <target> &true; </target> <width> 1000 </width> <height> 1000 </height> <depth> 10 </depth> </image>
+  <rect name="Scale">
+    <hotrect name="Scale_BG"> <target> &false; </target> <x> 100 </x> <y> 100 </y> <width> 400 </width> <height> 300 </height> <depth> 15 </depth> </hotrect>
+    <hotrect name="Scale_Accept"> <clicksound> UIMenuOK </clicksound> <x> 400 </x> <y> 350 </y> <width> 80 </width> <height> 30 </height> <depth> 17 </depth> </hotrect>
+    <hotrect name="Plain"> <x> 120 </x> <y> 350 </y> <width> 80 </width> <height> 30 </height> <depth> 17 </depth> </hotrect>
+    <hotrect name="ArrowR"> <clicksound> UIMenuPrevNext </clicksound> <target> &true; </target> <x> 460 </x> <y> 200 </y> <width> 19 </width> <height> 19 </height> <depth> 17 </depth> </hotrect>
+    <hotrect name="Drag"> <clicksound> UIMenuPrevNext </clicksound> <draggable> &true; </draggable> <x> 200 </x> <y> 200 </y> <width> 18 </width> <height> 28 </height> <depth> 17 </depth> </hotrect>
+  </rect>
+</menu>"#;
+
+    fn value_box() -> (Ui, TileId) {
+        let src = MemSource::default().with("menus\\m.xml", VALUE_BOX);
+        let mut ui = Ui::new();
+        let menu = ui.load_menu(&src, "menus\\m.xml").unwrap();
+        ui.update();
+        (ui, menu)
+    }
+
+    #[test]
+    fn a_hotrect_with_a_click_sound_and_no_target_takes_the_pointer() {
+        let (mut ui, menu) = value_box();
+        let accept = id(&ui, "M/Scale/Scale_Accept");
+        let window = id(&ui, "M/WindowBG");
+        assert_eq!(hit(&ui, &[menu], (420.0, 360.0), &no_measure).map(|h| h.tile), Some(accept), "Accept, over the window's background");
+        assert_eq!(hit(&ui, &[menu], (130.0, 360.0), &no_measure).map(|h| h.tile), Some(window), "a hotrect with no click sound stays no target");
+        assert_eq!(hit(&ui, &[menu], (300.0, 300.0), &no_measure).map(|h| h.tile), Some(window), "target false still lets the pointer through");
+        let mut p = Pointer::default();
+        let r = p.step(&mut ui, &[menu], &Input { at: Some((420.0, 360.0)), press: true, ..Input::default() }, &no_measure);
+        assert_eq!(r.clicks.iter().map(|c| c.tile).collect::<Vec<_>>(), vec![accept]);
+        assert_eq!(ui.tile(accept).get(CLICKED).map(Value::num), Some(1.0));
+        // A file's own `target` 0 is kept.
+        ui.set_trait(accept, "target", Value::Num(0.0));
+        ui.update();
+        assert_eq!(hit(&ui, &[menu], (420.0, 360.0), &no_measure).map(|h| h.tile), Some(window));
+    }
+
+    #[test]
+    fn a_draggable_tile_pressed_and_held_follows_the_pointer_in_dragx() {
+        let (mut ui, menu) = value_box();
+        let drag = id(&ui, "M/Scale/Drag");
+        let mut p = Pointer::default();
+        p.step(&mut ui, &[menu], &Input { at: Some((205.0, 210.0)), press: true, held: true, ..Input::default() }, &no_measure);
+        assert_eq!(ui.tile(drag).get("dragx").map(Value::num), Some(205.0), "the press starts it");
+        assert_eq!(ui.tile(drag).get("dragy").map(Value::num), Some(210.0));
+        // Held: the pointer leaves the handle, the drag goes on.
+        p.step(&mut ui, &[menu], &Input { at: Some((330.0, 260.0)), held: true, ..Input::default() }, &no_measure);
+        assert_eq!(ui.tile(drag).get("dragx").map(Value::num), Some(330.0));
+        // The menu's script reads it and puts it back to 0 (MCM's own reset).
+        ui.set_trait(drag, "dragx", Value::Num(0.0));
+        p.step(&mut ui, &[menu], &Input { at: Some((331.0, 260.0)), held: true, ..Input::default() }, &no_measure);
+        assert_eq!(ui.tile(drag).get("dragx").map(Value::num), Some(331.0), "written again while held");
+        // Let go: the drag ends and the value is left to the script.
+        ui.set_trait(drag, "dragx", Value::Num(0.0));
+        p.step(&mut ui, &[menu], &Input { at: Some((350.0, 260.0)), ..Input::default() }, &no_measure);
+        p.step(&mut ui, &[menu], &Input { at: Some((360.0, 260.0)), held: true, ..Input::default() }, &no_measure);
+        assert_eq!(ui.tile(drag).get("dragx").map(Value::num), Some(0.0), "a hold not begun on it");
+        // A press elsewhere drags nothing.
+        let accept = id(&ui, "M/Scale/Scale_Accept");
+        p.step(&mut ui, &[menu], &Input { at: Some((420.0, 360.0)), press: true, held: true, ..Input::default() }, &no_measure);
+        assert!(ui.tile(accept).get("dragx").is_none());
     }
 }

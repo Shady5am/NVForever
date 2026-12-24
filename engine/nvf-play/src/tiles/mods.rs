@@ -106,6 +106,97 @@ pub struct ModsPage {
     pub clicking: bool,
     /// The page's frame the trigger was clicked on (one click a page).
     pub clicked_at: Option<u64>,
+    /// The keys working MCM's value box ([`value_box_keys`]).
+    pub keys: KeyHold,
+}
+
+/// MCM's value box, the window a slider option opens [observed: MCM's `Scale.xml`].
+pub const MCM_SCALE: &str = "StartMenu/MCM/MCM_Scale";
+/// The keys for it, DirectX scan codes as `game.input.held` keeps them [documented:
+/// Template:DirectX Scancodes].
+pub const ENTER: u16 = 28;
+pub const NUMPAD_ENTER: u16 = 156;
+pub const LEFT: u16 = 203;
+pub const RIGHT: u16 = 205;
+const SHIFTS: [u16; 2] = [42, 54];
+/// An arrow held down repeats after this many frames, then every [`REPEAT_EVERY`] [design].
+pub const REPEAT_AFTER: usize = 24;
+pub const REPEAT_EVERY: usize = 3;
+
+/// What MCM's value box shows of its meters: the one under the pointer (`_Highlight`,
+/// 0 for none) and the selected one (`_Selected`) [observed: MCM's `Scale.xml`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScaleBox {
+    pub highlight: f64,
+    pub selected: f64,
+}
+
+/// The tile of MCM's value box a key clicks: Enter its Accept, Left and Right the arrows of
+/// the meter under the pointer (else the selected one), with Shift the double arrows (the
+/// big step) [design: the owner asked for the arrows and Enter, 2026-12-24; MCM reads the
+/// keyboard only in its controller mode (`_AltInput`, `&xbox;`), its keyboard switch
+/// `_KeyInput` being mistyped in its file, so with a mouse it takes only clicks on these
+/// buttons, observed: MCM 1.5's MCM.xml and scripts].
+pub fn scale_key(shown: ScaleBox, key: u16, shift: bool) -> Option<String> {
+    let meter = if shown.highlight >= 1.0 { shown.highlight } else { shown.selected.max(1.0) }.clamp(1.0, 3.0) as u8;
+    let big = if shift { "2" } else { "" };
+    let tile = match key {
+        ENTER | NUMPAD_ENTER => "Scale_Accept".to_string(),
+        LEFT => format!("Meter{meter}_ArrowL{big}"),
+        RIGHT => format!("Meter{meter}_ArrowR{big}"),
+        _ => return None,
+    };
+    Some(format!("{MCM_SCALE}/{tile}"))
+}
+
+/// The value box's keys over frames: a key going down acts once; an arrow held down acts
+/// again after [`REPEAT_AFTER`] frames and then every [`REPEAT_EVERY`] [design].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeyHold {
+    /// Each key down last frame, with the frames it has been down.
+    down: Vec<(u16, usize)>,
+}
+
+impl KeyHold {
+    /// This frame's keys of the value box down (`held`): the ones that act now.
+    pub fn step(&mut self, held: &[u16]) -> Vec<u16> {
+        let mut acts = Vec::new();
+        let mut down = Vec::new();
+        for &k in held.iter().filter(|k| [ENTER, NUMPAD_ENTER, LEFT, RIGHT].contains(k)) {
+            let n = self.down.iter().find(|d| d.0 == k).map_or(0, |d| d.1 + 1);
+            let repeats = matches!(k, LEFT | RIGHT) && n >= REPEAT_AFTER && (n - REPEAT_AFTER) % REPEAT_EVERY == 0;
+            if n == 0 || repeats {
+                acts.push(k);
+            }
+            down.push((k, n));
+        }
+        self.down = down;
+        acts
+    }
+}
+
+/// While MCM's value box is open, the keys click its buttons ([`scale_key`]), as a script's
+/// click (`clicked` set before the start menu's blocks run this frame) [design].
+fn value_box_keys(game: &mut fnv_game::Game<'_>, keys: &mut KeyHold) {
+    let ui = &game.ui_tree;
+    let open = ui.get_float(&format!("{MCM}/_ShowScale")).is_some_and(|v| v > 0.0) && ui.get_float(&format!("{MCM_SCALE}/visible")).is_some_and(|v| v > 0.0);
+    let held: Vec<u16> = if open { game.input.held.iter().copied().collect() } else { Vec::new() };
+    let acts = keys.step(&held);
+    if acts.is_empty() {
+        return;
+    }
+    let shown = ScaleBox {
+        highlight: ui.get_float(&format!("{MCM_SCALE}/_Highlight")).unwrap_or(0.0),
+        selected: ui.get_float(&format!("{MCM_SCALE}/_Selected")).unwrap_or(1.0),
+    };
+    let shift = SHIFTS.iter().any(|k| game.input.held.contains(k));
+    for key in acts {
+        let Some(path) = scale_key(shown, key, shift) else { continue };
+        let Some(tile) = game.ui_tree.find_tile(&path).filter(|&t| game.ui_tree.is_live(t)) else { continue };
+        game.ui_pointer.script_click(&mut game.ui_tree, tile);
+        info!("tiles: {path} clicked by key {key}");
+    }
+    game.ui_tree.update_values();
 }
 
 /// Whether the page clicks MCM's trigger on this frame: its first frames done, MCM's
@@ -215,6 +306,9 @@ pub fn tick(game: &mut fnv_game::Game<'_>, page: &mut ModsPage) {
     } else if page.clicking {
         set_trigger_click(ui, true);
     }
+    if page.mcm_open {
+        value_box_keys(game, &mut page.keys);
+    }
     game.page_tick(menus::START);
     // Let go as soon as the window is open: a click held into the next frame is a second
     // click on the trigger, which closes MCM again (its script: `iMenu` 1 and the trigger
@@ -255,6 +349,34 @@ mod tests {
         assert!(!click_now(&at(CLICK_AT), true, true, 1), "the window already open");
         let clicked = ModsPage { frames: CLICK_AT + 5, clicked_at: Some(CLICK_AT), ..Default::default() };
         assert!(!click_now(&clicked, true, false, 1), "one click a page");
+    }
+
+    #[test]
+    fn keys_work_mcms_value_box_as_its_buttons() {
+        let shown = ScaleBox { highlight: 0.0, selected: 1.0 };
+        assert_eq!(scale_key(shown, ENTER, false), Some("StartMenu/MCM/MCM_Scale/Scale_Accept".to_string()));
+        assert_eq!(scale_key(shown, NUMPAD_ENTER, false), Some("StartMenu/MCM/MCM_Scale/Scale_Accept".to_string()));
+        assert_eq!(scale_key(shown, LEFT, false), Some("StartMenu/MCM/MCM_Scale/Meter1_ArrowL".to_string()));
+        assert_eq!(scale_key(shown, RIGHT, false), Some("StartMenu/MCM/MCM_Scale/Meter1_ArrowR".to_string()));
+        assert_eq!(scale_key(shown, RIGHT, true), Some("StartMenu/MCM/MCM_Scale/Meter1_ArrowR2".to_string()), "Shift: the big step");
+        // The meter under the pointer, else the selected one (an RGB box has three).
+        let rgb = ScaleBox { highlight: 3.0, selected: 2.0 };
+        assert_eq!(scale_key(rgb, LEFT, false), Some("StartMenu/MCM/MCM_Scale/Meter3_ArrowL".to_string()));
+        let rgb = ScaleBox { highlight: 0.0, selected: 2.0 };
+        assert_eq!(scale_key(rgb, LEFT, false), Some("StartMenu/MCM/MCM_Scale/Meter2_ArrowL".to_string()));
+        assert_eq!(scale_key(shown, 30, false), None, "another key");
+    }
+
+    #[test]
+    fn an_arrow_held_down_repeats_and_enter_does_not() {
+        let mut held = KeyHold::default();
+        let frames = |held: &mut KeyHold, keys: &[u16], n: usize| (0..n).map(|_| held.step(keys).len()).sum::<usize>();
+        assert_eq!(held.step(&[LEFT]), vec![LEFT], "the press");
+        assert_eq!(frames(&mut held, &[LEFT], REPEAT_AFTER - 1), 0, "a pause before it repeats");
+        assert_eq!(frames(&mut held, &[LEFT], REPEAT_EVERY * 4), 4, "then every few frames");
+        assert!(held.step(&[]).is_empty(), "let go");
+        assert_eq!(held.step(&[ENTER]), vec![ENTER]);
+        assert_eq!(frames(&mut held, &[ENTER], REPEAT_AFTER + 20), 0, "Enter is once a press");
     }
 
     #[test]
@@ -312,7 +434,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut page = ModsPage { frames: 5, mcm_open: true, closed: false, clicking: true, clicked_at: Some(3) };
+        let mut page = ModsPage { frames: 5, mcm_open: true, closed: false, clicking: true, clicked_at: Some(3), ..Default::default() };
         close(game, &mut page);
 
         assert!(game.ui_tree.menu(START_MENU).is_none(), "StartMenu must be unloaded on close");

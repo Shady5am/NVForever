@@ -1128,6 +1128,7 @@ pub(crate) fn feed(
         at,
         press: inputs.normal_event.is_some() || inputs.service_event.is_some() || aid_click || devices.mouse.just_pressed(MouseButton::Left),
         shift: inputs.normal_event.is_none() && inputs.service_event.is_none() && (devices.keys.pressed(KeyCode::ShiftLeft) || devices.keys.pressed(KeyCode::ShiftRight)),
+        held,
         ..Input::default()
     };
     // The tutorial menu's triggers stand for its own keys (`crate::pad::menu_buttons`), which

@@ -751,8 +751,19 @@ Shiftclicked, Ref, Input, Hotrect, Wheelmoved pages and "Tutorial: Understanding
   a ref to another trait is reported, not followed [design].
 - [documented: ClickMenuButton, SetOnMenuClickEventHandler] `Menu#<id>` names the tile
   of that `<id>` in the menu. [hypothesis] The first in file order when two share one.
-- [documented] Wheelmoved, Draggable (`dragx` …), Repeathorizontal: not built (T8 left
-  them; `wheelable` is the next step for lists).
+- [documented] Wheelmoved, Repeathorizontal: not built (T8 left them; `wheelable` is the
+  next step for lists).
+- [documented: Draggable] `draggable` tiles: a press on one drags it while the left button
+  stays down; [hypothesis] each frame its `dragx` and `dragy` are the pointer's place in
+  the menu's units, left as they are when the button is let go (MCM's meters read `dragx`
+  less their bar's `x`, over its width, and reset it to 0 themselves) (`Pointer::step`,
+  2026-12-24).
+- [hypothesis] A `hotrect` with no `target` trait at all is a target when it has a
+  `clicksound` or is `draggable`: MCM's value box gives its Accept, Cancel and Default
+  buttons, one arrow and the meters' handles a click sound and no `target`, and turns off
+  the hotrects it means the pointer to pass with `target` false [observed: MCM 1.5's
+  Scale.xml; the owner's run of 2026-12-24, where the box took no click without this]
+  (`fnv_ui::input::targets`).
 - [design] NVForever: `fnv_ui::input::hit` (the tile under a pointer in interface units,
   960 to the view's height as the tile renderer draws), `Pointer::step` (one frame:
   pulses ended, the pointer followed, the press, the keys), `fnv_game::ui_input::step`
