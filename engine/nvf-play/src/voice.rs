@@ -107,11 +107,26 @@ pub struct VoiceSettings {
     pub lengths: bool,
     /// Lines said at a place go into the room's reverb ([`crate::reverb::for_voice`]).
     pub reverb: bool,
+    /// Mia's lines (the Mia companion mod's voice files) as a part of [`Self::volume`]
+    /// (the settings page's "Mia's voice", `volume-mia-voice`) [design: owner 2026-12-24].
+    pub mia_volume: f32,
+}
+
+/// The folder of the Mia companion mod's voice files, as voice paths spell it lower-cased.
+const MIA_VOICE: &str = "sound\\voice\\mia.esp\\";
+
+impl VoiceSettings {
+    /// The linear volume a line from `path` plays at: [`Self::volume`], and Mia's lines
+    /// also [`Self::mia_volume`].
+    pub fn line_volume(&self, path: &str) -> f32 {
+        let mia = path.to_ascii_lowercase().replace('/', "\\").contains(MIA_VOICE);
+        (self.volume * if mia { self.mia_volume } else { 1.0 }).max(0.0)
+    }
 }
 
 impl Default for VoiceSettings {
     fn default() -> Self {
-        VoiceSettings { play: true, volume: 1.0, lengths: std::env::var("NVF_PLAY_VOICE_LENGTHS").map_or(true, |v| v != "0"), reverb: true }
+        VoiceSettings { play: true, volume: 1.0, lengths: std::env::var("NVF_PLAY_VOICE_LENGTHS").map_or(true, |v| v != "0"), reverb: true, mia_volume: 1.0 }
     }
 }
 
@@ -735,7 +750,7 @@ fn play(
                 let entity = match (settings.play, cry.as_ref(), cut_sounds.as_mut()) {
                     // One cry: its samples, at the speaker's place (or whole at both ears).
                     (true, Some((pcm, ..)), Some(cut_sounds)) => {
-                        let playback = PlaybackSettings::DESPAWN.with_volume(Volume::Linear(settings.volume.max(0.0)));
+                        let playback = PlaybackSettings::DESPAWN.with_volume(Volume::Linear(settings.line_volume(path)));
                         let pan = pan.clone().unwrap_or_else(|| Pan::new([1.0, 1.0]));
                         let handle = cut_sounds.add(Panned { voice_filter: filtered, intercom_eq: intercom, reverb, ..Panned::new(pcm.clone(), pan) });
                         Some(commands.spawn((AudioPlayer::<Panned<PcmSound>>(handle), playback, VoiceSound, SoundCategory::Voice)).id())
@@ -743,7 +758,7 @@ fn play(
                     _ => match (settings.play, sounds.as_mut(), bank.read(path).and_then(|b| crate::sfx::checked(path, b))) {
                         (true, Some(assets), Some(bytes)) => {
                             let source = AudioSource { bytes: bytes.into() };
-                            let volume = Volume::Linear(settings.volume.max(0.0));
+                            let volume = Volume::Linear(settings.line_volume(path));
                             let playback = PlaybackSettings::DESPAWN.with_volume(volume);
                             // The conversation's line, filtered, at both ears whole.
                             let pan = pan.clone().or_else(|| (filtered || intercom).then(|| Pan::new([1.0, 1.0])));
@@ -852,6 +867,15 @@ fn report(mut exit: MessageReader<AppExit>, state: Res<VoiceState>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mia_lines_take_their_own_part_of_the_voice_volume() {
+        let s = super::VoiceSettings { volume: 0.8, mia_volume: 0.5, ..Default::default() };
+        assert_eq!(s.line_volume("sound\\voice\\mia.esp\\miavoice\\miacomp_hello_0000084e_1.ogg"), 0.4);
+        assert_eq!(s.line_volume("Sound\\Voice\\Mia.esp\\MiaVoice\\x.ogg"), 0.4);
+        assert_eq!(s.line_volume("sound\\voice\\falloutnv.esm\\femaleadult\\x.ogg"), 0.8);
+        assert_eq!(super::VoiceSettings { volume: 0.8, mia_volume: -1.0, ..Default::default() }.line_volume("sound\\voice\\mia.esp\\a.ogg"), 0.0);
+    }
+
     use super::*;
 
     #[test]

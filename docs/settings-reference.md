@@ -937,6 +937,11 @@ table in `crates/nvf-settings-layout/src/lib.rs`, which the launcher follows too
 - On the page: Spoken lines: conversations and what people say around you.
 - Registered in `engine/nvf-play/src/audio_out.rs`
 
+### `volume-mia-voice`: Mia's voice
+
+- On the page: How loud Mia's lines are, as a part of Voice.
+- Registered in `engine/nvf-play/src/audio_out.rs`
+
 ### `volume-effects`: Effects
 
 - On the page: Every other sound: weapons, impacts, menus, doors and the sounds of places.

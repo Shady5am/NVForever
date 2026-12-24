@@ -606,6 +606,18 @@ pub fn register_settings(app: &mut App) {
     for (key, label, note, get, set) in rows {
         add_setting(app, Setting::slider(key, GROUP_SOUND, label, note, slider(get, set)));
     }
+    if app.world().contains_resource::<crate::voice::VoiceSettings>() {
+        add_setting(
+            app,
+            Setting::slider(
+                "volume-mia-voice",
+                GROUP_SOUND,
+                "Mia's voice",
+                "How loud Mia's lines are, as a part of Voice.",
+                slider(|w| w.resource::<crate::voice::VoiceSettings>().mia_volume, |w, v| w.resource_mut::<crate::voice::VoiceSettings>().mia_volume = v),
+            ),
+        );
+    }
     if app.world().contains_resource::<crate::sfx::SfxSettings>() {
         add_setting(
             app,
